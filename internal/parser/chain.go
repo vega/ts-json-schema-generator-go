@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"os"
+
 	"github.com/microsoft/typescript-go/shim/ast"
 	"github.com/microsoft/typescript-go/shim/checker"
 
@@ -38,10 +40,10 @@ func (p *ChainNodeParser) SupportsNode(node *ast.Node) bool {
 }
 
 func (p *ChainNodeParser) CreateType(node *ast.Node, ctx *Context, reference *types.ReferenceType) types.Type {
-	// Unresolvable type references and import types hand over a nil
-	// declaration; report that instead of dereferencing it.
+	// An unresolvable type reference hands over a nil declaration. The
+	// calling parser's chain reports it with its own node.
 	if node == nil {
-		panic(NewUnknownNodeError(nil))
+		panic(errNoDeclaration)
 	}
 	typeCache, ok := p.typeCaches[node]
 	if !ok {
@@ -51,7 +53,7 @@ func (p *ChainNodeParser) CreateType(node *ast.Node, ctx *Context, reference *ty
 	cacheKey := ctx.CacheKey()
 	typ, ok := typeCache[cacheKey]
 	if !ok {
-		typ = p.parserFor(node).CreateType(node, ctx, reference)
+		typ = p.createType(node, ctx, reference)
 		if _, isRef := typ.(*types.ReferenceType); !isRef {
 			typeCache[cacheKey] = typ
 		}
@@ -60,6 +62,24 @@ func (p *ChainNodeParser) CreateType(node *ast.Node, ctx *Context, reference *ty
 		panic(NewUnknownNodeError(node))
 	}
 	return typ
+}
+
+// debugPanic is TSJSG_DEBUG_PANIC: let panics through unwrapped, with the
+// stack where they happened.
+var debugPanic = os.Getenv("TSJSG_DEBUG_PANIC") != ""
+
+// createType runs the sub-parser for node. Like the reference's try/catch, it
+// reports a failure that is not one of the generator's own errors as an
+// UnhandledError with node's location.
+func (p *ChainNodeParser) createType(node *ast.Node, ctx *Context, reference *types.ReferenceType) types.Type {
+	if !debugPanic {
+		defer func() {
+			if r := recover(); r != nil {
+				panic(unhandledErrorFrom("Unhandled error while creating Base Type.", node, r))
+			}
+		}()
+	}
+	return p.parserFor(node).CreateType(node, ctx, reference)
 }
 
 func (p *ChainNodeParser) parserFor(node *ast.Node) SubNodeParser {
