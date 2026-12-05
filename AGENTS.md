@@ -65,8 +65,11 @@ pseudo-version — no fork, no submodule, no patches.
 ## Conventions and gotchas
 
 - **Errors**: parsers and formatters `panic(error)` where the TS code throws;
-  `generator.CreateSchema` recovers at the boundary. Set `TSJSG_DEBUG_PANIC=1`
-  to disable the recover and get stack traces.
+  `generator.CreateSchema` recovers at the boundary. As in
+  `src/ChainNodeParser.ts`, `ChainNodeParser` wraps any other failure (a
+  runtime panic, or a nil node from a symbol without a declaration) in an
+  `UnhandledError` with the node it was parsing. Set `TSJSG_DEBUG_PANIC=1` to
+  disable both recovers and get stack traces.
 - **Numbers** are `float64`; format with `types.NumberToString` (JS
   `Number#toString` semantics). Literal values are `string | float64 | bool`
   in `any`-typed fields.

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -321,4 +322,62 @@ func captureStderr(t *testing.T, fn func()) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// TestUnresolvedTypeReportsLocation checks that a type with nothing to resolve
+// to is reported at the node that names it, as the reference does, rather than
+// at no location.
+func TestUnresolvedTypeReportsLocation(t *testing.T) {
+	for _, test := range []struct {
+		name, source, want string
+	}{
+		{
+			name:   "type reference",
+			source: "export interface Config {\n  thing?: NoSuchType;\n}\n",
+			want:   "Unhandled error while creating Base Type. kind=KindTypeReference (%s:2:11): no declaration found",
+		},
+		{
+			name:   "type argument",
+			source: "export interface Config {\n  list?: Array<NoSuchItem>;\n}\n",
+			want:   "kind=KindTypeReference (%s:2:16): no declaration found",
+		},
+		{
+			// "é" is one UTF-16 code unit, but two bytes in UTF-8.
+			name:   "column in UTF-16 code units",
+			source: "export interface Config { \"é\"?: string; thing?: NoSuchType }\n",
+			want:   "kind=KindTypeReference (%s:1:49): no declaration found",
+		},
+		{
+			// ImportTypeNodeParser fails on the missing symbol itself, as
+			// the reference does on `undefined`.
+			name:   "import type",
+			source: "export interface Config {\n  thing?: import(\"./nope\").X;\n}\n",
+			want:   "Unhandled error while creating Base Type. kind=KindImportType (%s:2:11): ",
+		},
+		{
+			name:   "base type",
+			source: "export interface Config extends NoSuchBase {\n  a: string;\n}\n",
+			want:   "Unhandled error while creating Base Type. kind=KindExpressionWithTypeArguments (%s:1:33): ",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// The program names files by their real path; on macOS the
+			// temporary directory is behind a symlink.
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(dir, "main.ts")
+			if err := os.WriteFile(file, []byte(test.source), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			err = run([]string{"--path", file, "--type", "Config", "--no-type-check"})
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if want := fmt.Sprintf(test.want, file); !strings.Contains(err.Error(), want) {
+				t.Errorf("error does not contain %q:\n%v", want, err)
+			}
+		})
+	}
 }
