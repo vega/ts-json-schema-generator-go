@@ -18,6 +18,7 @@ import (
 	"github.com/microsoft/typescript-go/shim/checker"
 	"github.com/microsoft/typescript-go/shim/compiler"
 	"github.com/microsoft/typescript-go/shim/core"
+	"github.com/microsoft/typescript-go/shim/scanner"
 	"github.com/microsoft/typescript-go/shim/tsoptions"
 	"github.com/microsoft/typescript-go/shim/tspath"
 	"github.com/microsoft/typescript-go/shim/vfs/osvfs"
@@ -161,11 +162,14 @@ func getTsConfig(cfg *config.Config, cwd string, host compiler.CompilerHost) (*t
 	}), nil
 }
 
+// formatDiagnostics lists diagnostics with tsc's "file(line,column)"
+// location: 1-based, with the column counted in UTF-16 code units.
 func formatDiagnostics(diagnostics []*ast.Diagnostic) string {
 	var sb strings.Builder
 	for _, d := range diagnostics {
 		if file := d.File(); file != nil {
-			fmt.Fprintf(&sb, "%s(%d): ", file.FileName(), d.Pos())
+			line, character := scanner.GetECMALineAndUTF16CharacterOfPosition(file, d.Pos())
+			fmt.Fprintf(&sb, "%s(%d,%d): ", file.FileName(), line+1, int(character)+1)
 		}
 		fmt.Fprintf(&sb, "TS%d: %s\n", d.Code(), d.String())
 	}

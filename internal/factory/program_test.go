@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,5 +86,31 @@ func TestCreateProgramFromTsconfig(t *testing.T) {
 
 	if len(program.CommandLine().FileNames()) == 0 {
 		t.Fatal("expected root files from tsconfig")
+	}
+}
+
+func TestCreateProgramTypeCheckErrorLocation(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "main.ts")
+	// "é" is two bytes in UTF-8 but one UTF-16 code unit; tsc counts columns
+	// in UTF-16 code units.
+	source := "export interface Config {\n" +
+		"  thing?: NoSuchType;\n" +
+		"}\n" +
+		"export const label = \"é\"; export const n: number = label;\n"
+	if err := os.WriteFile(file, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Path = file
+
+	_, _, release, err := CreateProgram(cfg)
+	defer release()
+	if err == nil {
+		t.Fatal("expected a type check error")
+	}
+	for _, want := range []string{"main.ts(2,11): TS", "main.ts(4,40): TS2322: "} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not contain %q:\n%v", want, err)
+		}
 	}
 }
