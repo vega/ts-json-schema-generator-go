@@ -57,6 +57,26 @@ What it saves is the work that happens once per process: loading the program, pa
 
 Two things to know before wiring it into a build. Files are written as each type completes, so a failure partway through — an unknown type name, say — leaves the files generated before it on disk, and the error names the type it failed on. And `--id` sets the same `$id` on every file, since each file is just what its single-type run would have produced; that will collide in validators and resolvers that cache schemas by `$id`, so either leave `--id` off or set the per-file `$id` yourself afterwards.
 
+### `--type <file>#<name>`: a type from one file
+
+A type name can be qualified with the file that exports it. The name is then looked up in that file only instead of across the whole program, which tells apart types that share a name:
+
+```bash
+ts-json-schema-generator --path 'packages/*/config.d.ts' --type 'packages/a/config.d.ts#Config'
+```
+
+The file is resolved against the working directory and has to be part of the program, through `--path`, the tsconfig or an import. Only the lookup changes: the schema is the one the plain name would give for that declaration, and the top-level definition keeps the plain name (`#/definitions/Config`).
+
+With `--outdir`, each output file is named after the whole `--type` value, so types that share a name can be generated from one parse:
+
+```bash
+ts-json-schema-generator --path 'packages/*/config.d.ts' --outdir schemas \
+  --type 'packages/a/config.d.ts#Config' --type 'packages/b/config.d.ts#Config'
+# schemas/packages/a/config.d.ts#Config.schema.json, schemas/packages/b/config.d.ts#Config.schema.json
+```
+
+There the file has to be a relative path inside the working directory. Without `--outdir`, all the types go in one schema, which has one definition per name, so asking for two types that share a name is an error. Like `--outdir`, this is an extension: the reference CLI looks every name up across the whole program and, when several files export it, uses one of them.
+
 ## Building
 
 ```bash

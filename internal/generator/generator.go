@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/microsoft/typescript-go/shim/ast"
 	"github.com/microsoft/typescript-go/shim/checker"
 	"github.com/microsoft/typescript-go/shim/compiler"
+	"github.com/microsoft/typescript-go/shim/tspath"
 
 	"github.com/vega/ts-json-schema-generator-go/internal/config"
 	"github.com/vega/ts-json-schema-generator-go/internal/formatter"
@@ -62,7 +64,8 @@ func NewSchemaGenerator(
 // assembled some other way has no top-level name to set.
 func (g *SchemaGenerator) SetTopRefName(fullName string) {
 	if topRef, ok := g.nodeParser.(*parser.TopRefNodeParser); ok {
-		topRef.SetFullName(fullName)
+		_, name := config.SplitTypeName(fullName)
+		topRef.SetFullName(name)
 	}
 }
 
@@ -183,12 +186,20 @@ func (g *SchemaGenerator) rootNodes(fullNames []string) ([]*ast.Node, error) {
 
 	if !generateAll {
 		nodes := make([]*ast.Node, len(fullNames))
-		for i, name := range fullNames {
-			node, err := g.findNamedNode(name)
+		// The root types share one definitions map, keyed by name, so two
+		// file-qualified types with the same name would keep only the first.
+		byName := make(map[string]int, len(fullNames))
+		for i, fullName := range fullNames {
+			node, err := g.findNamedNode(fullName)
 			if err != nil {
 				return nil, err
 			}
 			nodes[i] = node
+			_, name := config.SplitTypeName(fullName)
+			if j, ok := byName[name]; ok && nodes[j] != node {
+				return nil, fmt.Errorf("types %q and %q are both named %q, which one schema cannot hold; generate them separately, for example with --outdir", fullNames[j], fullName, name)
+			}
+			byName[name] = i
 		}
 		return nodes, nil
 	}
@@ -206,6 +217,10 @@ func (g *SchemaGenerator) rootNodes(fullNames []string) ([]*ast.Node, error) {
 }
 
 func (g *SchemaGenerator) findNamedNode(fullName string) (*ast.Node, error) {
+	if file, name := config.SplitTypeName(fullName); file != "" {
+		return g.findNamedNodeInFile(file, name)
+	}
+
 	allTypes := newOrderedNodeMap()
 	projectFiles, externalFiles := g.partitionFiles()
 
@@ -220,6 +235,36 @@ func (g *SchemaGenerator) findNamedNode(fullName string) (*ast.Node, error) {
 	}
 
 	return nil, fmt.Errorf("no root type %q found", fullName)
+}
+
+// findNamedNodeInFile looks a name up among the root types of one source
+// file, for a name qualified with its file (config.SplitTypeName). The file
+// is resolved against the working directory and must be part of the program.
+func (g *SchemaGenerator) findNamedNodeInFile(file, name string) (*ast.Node, error) {
+	sourceFile := g.sourceFile(file)
+	if sourceFile == nil {
+		return nil, fmt.Errorf("no source file %q in the program", file)
+	}
+	fileTypes := newOrderedNodeMap()
+	g.appendTypes([]*ast.SourceFile{sourceFile}, fileTypes)
+	if node, ok := fileTypes.get(name); ok {
+		return node, nil
+	}
+	return nil, fmt.Errorf("no root type %q found in %s", name, sourceFile.FileName())
+}
+
+// sourceFile finds the program's source file for a path. --path resolves
+// symlinks in the file names it adds and a tsconfig's file list may not, so
+// the path is tried as given and then with its symlinks resolved.
+func (g *SchemaGenerator) sourceFile(file string) *ast.SourceFile {
+	resolved := tspath.ResolvePath(g.program.GetCurrentDirectory(), filepath.ToSlash(file))
+	if sourceFile := g.program.GetSourceFile(resolved); sourceFile != nil {
+		return sourceFile
+	}
+	if real, err := filepath.EvalSymlinks(resolved); err == nil {
+		return g.program.GetSourceFile(filepath.ToSlash(real))
+	}
+	return nil
 }
 
 func (g *SchemaGenerator) partitionFiles() (projectFiles, externalFiles []*ast.SourceFile) {

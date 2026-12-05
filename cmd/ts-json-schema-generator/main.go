@@ -90,7 +90,7 @@ func run(args []string) error {
 
 	flags.StringVar(&path, "path", "", "Source file path (glob; supports * and **)")
 	flags.StringVar(&path, "p", "", "Alias for --path")
-	flags.Var(&types, "type", "Type name; repeat the flag for multiple types ('*' for all)")
+	flags.Var(&types, "type", "Type name, or <file>#<name> for a type from one file; repeat the flag for multiple types ('*' for all)")
 	flags.Var(&types, "t", "Alias for --type")
 	flags.StringVar(&id, "id", "", "$id for generated schema")
 	flags.StringVar(&id, "i", "", "Alias for --id")
@@ -264,12 +264,18 @@ func validateOutdirFlags(outdir, out string, types []string) error {
 		if typeName == "*" {
 			return errors.New("--outdir cannot be used with --type '*'; list the types explicitly")
 		}
-		if seen[typeName] {
+		// A file-qualified type is written under its file's relative path,
+		// so "./a.ts#T" and "a.ts#T" name the same output file.
+		file, name := config.SplitTypeName(typeName)
+		if seen[filepath.Clean(typeName)] {
 			return fmt.Errorf("duplicate --type %q: each type writes its own file under --outdir", typeName)
 		}
-		seen[typeName] = true
-		if typeName == "" || strings.ContainsAny(typeName, `/\`+"\x00") {
-			return fmt.Errorf("type %q cannot be used as a file name under --outdir: it must be non-empty and free of path separators and NUL bytes", typeName)
+		seen[filepath.Clean(typeName)] = true
+		if name == "" || strings.ContainsAny(name, `/\`+"\x00") || strings.ContainsRune(file, 0) {
+			return fmt.Errorf("type %q cannot be used as a file name under --outdir: the name after any '#' must be non-empty and free of path separators, and the value must not contain NUL bytes", typeName)
+		}
+		if file != "" && !filepath.IsLocal(file) {
+			return fmt.Errorf("type %q cannot be used as a file name under --outdir: its file must be a relative path inside the working directory", typeName)
 		}
 	}
 	return nil

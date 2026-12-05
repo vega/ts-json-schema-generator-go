@@ -28,6 +28,8 @@ npx ts-json-schema-generator --path 'src/**/*.ts' --outdir schemas --type Spec -
 
 Each file is exactly what that type's own `--out` run would have produced. `--outdir` cannot be combined with `--out`, and the types have to be listed explicitly (no `*`). Note that `--id` would then put the same `$id` on every file, which collides in resolvers that cache by `$id`. The programmatic API below is "config in, schema out" and has no `outdir` equivalent.
 
+`--type` also takes `<file>#<name>`, which looks the name up in that one file (resolved against the working directory) instead of the whole program. That tells apart types with the same name in different files. With `--outdir`, the output file is named after the whole value, for example `schemas/src/a.ts#Config.schema.json`. The `type` option of the programmatic API takes the same form.
+
 ## Programmatic usage
 
 `generateSchema` takes the same options as the 2.x `Config` type and resolves with the parsed schema, so code that was "config in, schema out" migrates by swapping the call:

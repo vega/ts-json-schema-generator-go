@@ -104,7 +104,7 @@ func CreateParser(program *compiler.Program, chk *checker.Checker, cfg *config.C
 
 	fullName := ""
 	if len(cfg.Types) == 1 {
-		fullName = cfg.Types[0]
+		_, fullName = config.SplitTypeName(cfg.Types[0])
 	}
 	return parser.NewTopRefNodeParser(chain, fullName, cfg.TopRef)
 }

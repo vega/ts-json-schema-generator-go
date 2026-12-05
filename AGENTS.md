@@ -135,6 +135,12 @@ Deliberate and documented in commit history:
    for: upstream `Config.type` is one name fixed at construction, whereas here
    one chain generates several named types in turn. Everything else about the
    parser matches the reference — leave the constructor's name argument alone.
+7. `--type` also takes `<file>#<name>` (an extension): the name is looked up
+   among the root types of that one source file instead of the whole
+   program, so types that share a name in different files can be told
+   apart, and `--outdir` writes such a type to `<dir>/<file>#<name>.schema.json`.
+   `config.SplitTypeName` separates the two parts; the top-level definition
+   gets the plain name. Unqualified names are looked up as before.
 
 ## Downstream regression tests
 

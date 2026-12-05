@@ -322,3 +322,202 @@ func captureStderr(t *testing.T, fn func()) string {
 	}
 	return string(data)
 }
+
+// writeSameNameProject writes two files that both export an interface named
+// Config, with different properties, and changes into their directory.
+func writeSameNameProject(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"a/config.ts": "export interface Config {\n  a: string;\n}\n",
+		"b/config.ts": "export interface Config {\n  b: number;\n}\n",
+	}
+	for name, source := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	return dir
+}
+
+// configProperties returns the property names of the Config definition in a
+// generated schema, and checks that the top-level $ref points at it.
+func configProperties(t *testing.T, path string) []string {
+	t.Helper()
+	schema, ok := readJSON(t, path).(map[string]any)
+	if !ok {
+		t.Fatalf("%s is not a JSON object", path)
+	}
+	if ref := schema["$ref"]; ref != "#/definitions/Config" {
+		t.Errorf("%s: $ref = %v, want #/definitions/Config", path, ref)
+	}
+	definitions, _ := schema["definitions"].(map[string]any)
+	config, _ := definitions["Config"].(map[string]any)
+	properties, _ := config["properties"].(map[string]any)
+	var names []string
+	for name := range properties {
+		names = append(names, name)
+	}
+	return names
+}
+
+func TestFileQualifiedTypeSelectsFile(t *testing.T) {
+	dir := writeSameNameProject(t)
+
+	cases := []struct {
+		name     string
+		typeName string
+		extra    []string
+		want     []string
+	}{
+		{name: "first file", typeName: "a/config.ts#Config", want: []string{"a"}},
+		{name: "second file", typeName: "b/config.ts#Config", want: []string{"b"}},
+		{name: "dot segment", typeName: "./b/config.ts#Config", want: []string{"b"}},
+		{name: "absolute path", typeName: filepath.Join(dir, "b", "config.ts") + "#Config", want: []string{"b"}},
+		// With --expose none the top-level definition is named by
+		// TopRefNodeParser, which must get the name without the file.
+		{name: "expose none", typeName: "b/config.ts#Config", extra: []string{"--expose", "none"}, want: []string{"b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "schema.json")
+			args := []string{"--path", "*/config.ts", "--no-type-check", "--type", tc.typeName, "--out", out}
+			if err := run(append(args, tc.extra...)); err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if got := configProperties(t, out); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Config has properties %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFileQualifiedTypeSameDeclarationTwice: two spellings of one
+// declaration name one type, so they share a definition without an error.
+func TestFileQualifiedTypeSameDeclarationTwice(t *testing.T) {
+	writeSameNameProject(t)
+	out := filepath.Join(t.TempDir(), "schema.json")
+	err := run([]string{"--path", "*/config.ts", "--no-type-check", "--type", "b/config.ts#Config", "--type", "./b/config.ts#Config", "--out", out})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	schema, _ := readJSON(t, out).(map[string]any)
+	definitions, _ := schema["definitions"].(map[string]any)
+	config, _ := definitions["Config"].(map[string]any)
+	if properties, _ := config["properties"].(map[string]any); properties["b"] == nil {
+		t.Errorf("definitions.Config is not b's Config: %v", config)
+	}
+}
+
+func TestFileQualifiedTypeErrors(t *testing.T) {
+	writeSameNameProject(t)
+
+	cases := []struct {
+		name     string
+		typeName string
+		// more are further --type values.
+		more    []string
+		wantErr string
+	}{
+		{name: "file not in program", typeName: "c/config.ts#Config", wantErr: `no source file "c/config.ts" in the program`},
+		{name: "type not in file", typeName: "a/config.ts#Missing", wantErr: `no root type "Missing" found in `},
+		// One schema has one definition per name.
+		{name: "same name in one schema", typeName: "a/config.ts#Config", more: []string{"b/config.ts#Config"}, wantErr: `types "a/config.ts#Config" and "b/config.ts#Config" are both named "Config"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"--path", "*/config.ts", "--no-type-check", "--type", tc.typeName, "--out", filepath.Join(t.TempDir(), "schema.json")}
+			for _, typeName := range tc.more {
+				args = append(args, "--type", typeName)
+			}
+			err := run(args)
+			if err == nil {
+				t.Fatal("expected an error, got none")
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error %q does not contain %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestOutdirFileQualifiedTypes is the batch case: one parse, one file per
+// type, for types that share a name.
+func TestOutdirFileQualifiedTypes(t *testing.T) {
+	writeSameNameProject(t)
+	types := []string{"a/config.ts#Config", "b/config.ts#Config"}
+
+	for _, extra := range [][]string{nil, {"--expose", "none"}} {
+		t.Run(strings.Join(append([]string{"options"}, extra...), " "), func(t *testing.T) {
+			outdir := filepath.Join(t.TempDir(), "schemas")
+			args := []string{"--path", "*/config.ts", "--no-type-check", "--outdir", outdir}
+			for _, typeName := range types {
+				args = append(args, "--type", typeName)
+			}
+			if err := run(append(args, extra...)); err != nil {
+				t.Fatalf("run with --outdir: %v", err)
+			}
+
+			for _, typeName := range types {
+				reference := filepath.Join(t.TempDir(), "reference.json")
+				single := []string{"--path", "*/config.ts", "--no-type-check", "--type", typeName, "--out", reference}
+				if err := run(append(single, extra...)); err != nil {
+					t.Fatalf("run with --out for %s: %v", typeName, err)
+				}
+				want, err := os.ReadFile(reference)
+				if err != nil {
+					t.Fatal(err)
+				}
+				path := filepath.Join(outdir, filepath.FromSlash(typeName)+".schema.json")
+				got, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("read --outdir schema for %s: %v", typeName, err)
+				}
+				if string(got) != string(want) {
+					t.Errorf("%s.schema.json differs from a single-type run\n got: %s\nwant: %s", typeName, truncate(got), truncate(want))
+				}
+				configProperties(t, path)
+			}
+		})
+	}
+}
+
+func TestOutdirFileQualifiedTypeValidation(t *testing.T) {
+	dir := writeSameNameProject(t)
+	outdir := filepath.Join(t.TempDir(), "schemas")
+
+	cases := []struct {
+		name    string
+		types   []string
+		wantErr string
+	}{
+		{name: "parent directory", types: []string{"../a/config.ts#Config"}, wantErr: "relative path inside the working directory"},
+		{name: "absolute path", types: []string{filepath.Join(dir, "a", "config.ts") + "#Config"}, wantErr: "relative path inside the working directory"},
+		{name: "empty name", types: []string{"a/config.ts#"}, wantErr: "cannot be used as a file name"},
+		{name: "path separator in name", types: []string{"a/config.ts#x/Config"}, wantErr: "cannot be used as a file name"},
+		{name: "same output file", types: []string{"a/config.ts#Config", "./a/config.ts#Config"}, wantErr: `duplicate --type "./a/config.ts#Config"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"--path", "*/config.ts", "--no-type-check", "--outdir", outdir}
+			for _, typeName := range tc.types {
+				args = append(args, "--type", typeName)
+			}
+			err := run(args)
+			if err == nil {
+				t.Fatal("expected an error, got none")
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("error %q does not contain %q", err.Error(), tc.wantErr)
+			}
+			if _, statErr := os.Stat(outdir); statErr == nil {
+				t.Error("validation failure still created the output directory")
+			}
+		})
+	}
+}
