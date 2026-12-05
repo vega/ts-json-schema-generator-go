@@ -1,6 +1,8 @@
 // Package config holds generator configuration, mirroring src/Config.ts.
 package config
 
+import "strings"
+
 // Expose selects which types get their own definition in the output.
 type Expose string
 
@@ -49,7 +51,9 @@ type Config struct {
 	// Path is a glob pattern for source TypeScript files to process. If not
 	// provided, falls back to files from tsconfig.
 	Path string `json:"path"`
-	// Types are the type names to generate schemas for; "*" means all.
+	// Types are the type names to generate schemas for; "*" means all. A
+	// name may be qualified with its file as "<file>#<name>" (see
+	// SplitTypeName).
 	Types []string `json:"type"`
 	// Minify controls whitespace in the output JSON.
 	Minify bool `json:"minify"`
@@ -92,4 +96,16 @@ func Default() *Config {
 		DiscriminatorType: DiscriminatorJSONSchema,
 		Functions:         FunctionsComment,
 	}
+}
+
+// SplitTypeName splits a type name qualified with its file, "<file>#<name>",
+// into the file and the name. A name without "#" has no file. The
+// qualification is an extension: names in src/Config.ts are always looked up
+// across the whole program, so a type exported by several files is ambiguous
+// there. "#" cannot occur in a TypeScript name, so the last one separates them.
+func SplitTypeName(typeName string) (file, name string) {
+	if i := strings.LastIndexByte(typeName, '#'); i >= 0 {
+		return typeName[:i], typeName[i+1:]
+	}
+	return "", typeName
 }
