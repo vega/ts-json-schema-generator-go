@@ -1,5 +1,8 @@
 # ts-json-schema-generator-go
 
+> [!WARNING]
+> This repository is deprecated and archived. Use the original [vega/ts-json-schema-generator](https://github.com/vega/ts-json-schema-generator) instead. See [vega/ts-json-schema-generator#2199](https://github.com/vega/ts-json-schema-generator/issues/2199) for the background.
+
 Generate JSON schema from your TypeScript sources — implemented in Go on top of [typescript-go](https://github.com/microsoft/typescript-go), the native compiler released as TypeScript 7.
 
 This is the native port of [vega/ts-json-schema-generator](https://github.com/vega/ts-json-schema-generator). The TypeScript implementation over there is the reference: the Go code mirrors it module for module, and both produce the same schemas (verified by 252 golden-schema fixtures plus full [vega-lite](https://github.com/vega/vega-lite) and [Mosaic](https://github.com/uwdata/mosaic) schema comparisons). The CLI is a single binary with no Node.js dependency, and the whole test corpus runs in seconds.
